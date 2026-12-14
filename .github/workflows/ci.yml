@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip build
+          pip install -e .
+
+      - name: Run adversarial unit test suite
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Smoke test CLI demo and reproducible examples
+        run: |
+          fillproof demo --html /tmp/ci_demo.html
+          python examples/01_ai_mean_reversion_lookahead.py
+          python examples/02_intrabar_ohlc_sl_tp_illusion.py
+          python examples/03_altcoin_survivorship_and_wick_liq.py
+
+      - name: Verify sdist and wheel build cleanly
+        run: python -m build

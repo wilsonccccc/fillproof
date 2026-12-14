@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fillproof": {
+      "command": "fillproof",
+      "args": ["mcp"]
+    }
+  }
+}
