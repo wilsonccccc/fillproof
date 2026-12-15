@@ -34,6 +34,9 @@ from fillproof import (
     load_tradingview_trades_csv,
     load_freqtrade_backtest_json,
     audit_vectorbt_signals,
+    audit_oracle_upper_bound,
+    audit_capacity_wall,
+    audit_ohlcv_sanity,
 )
 from fillproof.mcp_server import handle_jsonrpc_message
 
@@ -317,6 +320,116 @@ class TestFillProofForensics(unittest.TestCase):
         self.assertEqual(len(out_lines), 2)
         self.assertEqual(out_lines[0]["id"], 10)
         self.assertEqual(out_lines[1]["id"], 11)
+
+        # 6. Call v0.2.0 oracle tool via JSON-RPC
+        or_resp = handle_jsonrpc_message({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "fillproof_audit_oracle",
+                "arguments": {"prices": [100.0, 102.0, 101.0, 103.0], "one_way_bps": 15.0, "claimed_return_pct": 50.0},
+            },
+        })
+        self.assertFalse(or_resp["result"]["isError"])
+        or_payload = json.loads(or_resp["result"]["content"][0]["text"])
+        self.assertEqual(or_payload["grade"], "F")
+
+    def test_11_oracle_dp_matches_exact_bruteforce_and_catches_impossible_claims(self):
+        # 2-asset, 7-bar panel -> brute force ALL (A+1)^T = 3^7 = 2,187 paths!
+        # States: 0 = cash, 1 = asset 0, 2 = asset 1.
+        # Switch A -> B via cash pays (1-c)^2 and increments segment count by 1.
+        import itertools
+        mat = np.array([
+            [100.0, 50.0],
+            [108.0, 48.0],
+            [103.0, 56.0],
+            [112.0, 52.0],
+            [106.0, 61.0],
+            [118.0, 59.0],
+            [115.0, 65.0],
+        ])
+        bps = 25.0
+        keep = 1.0 - bps / 10000.0
+
+        best_by_k = {1: 1.0, 2: 1.0, 3: 1.0, 99: 1.0}
+        for path in itertools.product((0, 1, 2), repeat=len(mat)):
+            w = 1.0
+            state = 0
+            segs = 0
+            for t, act in enumerate(path):
+                # Mark to market from t-1 to t
+                if t > 0 and state > 0:
+                    w *= mat[t, state - 1] / mat[t - 1, state - 1]
+                # Execute transition at bar t
+                if act != state:
+                    if state > 0:
+                        w *= keep  # sell to cash
+                    if act > 0:
+                        w *= keep  # buy new asset
+                        segs += 1
+                    state = act
+            # Force exit at end
+            if state > 0:
+                w *= keep
+            for k in best_by_k:
+                if segs <= k and w > best_by_k[k]:
+                    best_by_k[k] = w
+
+        res = audit_oracle_upper_bound(
+            mat,
+            one_way_bps=bps,
+            segment_budgets=(1, 2, 3),
+            target_return_pct=150.0,
+            claimed_return_pct=160.0,
+            force_exit_end=True,
+        )
+        self.assertAlmostEqual(res["oracle_max_return_pct"], (best_by_k[99] - 1.0) * 100.0, places=2)
+        self.assertAlmostEqual(res["oracle_by_max_segments_pct"]["1"], (best_by_k[1] - 1.0) * 100.0, places=2)
+        self.assertAlmostEqual(res["oracle_by_max_segments_pct"]["2"], (best_by_k[2] - 1.0) * 100.0, places=2)
+        self.assertAlmostEqual(res["oracle_by_max_segments_pct"]["3"], (best_by_k[3] - 1.0) * 100.0, places=2)
+        self.assertTrue(res["claimed_exceeds_oracle"])
+        self.assertTrue(res["target_impossible_even_for_oracle"])
+        self.assertEqual(res["status"], "FAIL")
+        self.assertEqual(build_autopsy_report("ImpossibleClaim", [res])["grade"], "F")
+
+    def test_12_capacity_wall_and_ohlcv_sanity_guard(self):
+        # 1. Capacity wall: 15 months of thin ~$200k daily volume ($200 cap @ 0.1%)
+        #    Compounding $100 @ +60%/mo MUST hit liquidity wall well before Month 15!
+        idx = pd.date_range("2024-01-01", periods=450, freq="D", tz="UTC")
+        rng = np.random.default_rng(77)
+        close = 10.0 * np.cumprod(1.0 + rng.normal(0.0, 0.02, size=450))
+        vol = np.full(450, 20000.0)  # ~$200k/day -> $200/slot @ 0.1%
+        bars = pd.DataFrame({
+            "open": close,
+            "high": close * 1.01,
+            "low": close * 0.99,
+            "close": close,
+            "volume": vol,
+        }, index=idx)
+        cap = audit_capacity_wall(bars, start_capital=100.0, target_monthly_return_pct=60.0, max_participation_rate=0.001)
+        self.assertEqual(cap["status"], "FAIL")
+        self.assertIsNotNone(cap["first_hard_wall_month"])
+        self.assertLessEqual(cap["first_hard_wall_month_num"], 10)
+
+        # 2. OHLCV sanity guard: clean bars PASS; corrupted bars FAIL on all injected defects
+        clean = bars.iloc[:60].copy()
+        clean["buy_volume"] = clean["volume"] * 0.5
+        s_ok = audit_ohlcv_sanity(clean)
+        self.assertEqual(s_ok["status"], "PASS")
+
+        bad = clean.copy()
+        bad.iloc[5:10, bad.columns.get_loc("buy_volume")] = bad["volume"].iloc[5:10] * 1.5  # buy_volume > volume
+        bad.iloc[20, bad.columns.get_loc("high")] = bad["low"].iloc[20] * 0.95              # high < low
+        bad.iloc[35, bad.columns.get_loc("close")] = bad["close"].iloc[34] * 6.0            # isolated +500% glitch
+        bad = bad.drop(bad.index[45:49])                                                    # 4-day missing gap
+        s_bad = audit_ohlcv_sanity(bad)
+        self.assertEqual(s_bad["status"], "FAIL")
+        rules = {x["rule"] for x in s_bad["issues"]}
+        self.assertIn("BUY_VOLUME_EXCEEDS_TOTAL_VOLUME", rules)
+        self.assertIn("OHLC_GEOMETRY_VIOLATION", rules)
+        self.assertIn("ISOLATED_GLITCH_SPIKE", rules)
+        self.assertIn("TIMESTAMP_GAPS", rules)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,15 @@
 
 All notable changes to `fillproof` are documented here.
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- **Engine 7 (`oracle`)**: Exact `O(T * A * K)` Dynamic-Programming **Omniscient Oracle Upper Bound** (`audit_oracle_upper_bound`, `fillproof audit-oracle`) — computes the maximum return achievable even by a clairvoyant oracle knowing every future bar under realistic fees & finite trade-segment budgets, solves the critical fee ceiling (bps) for a target return, and flags impossible claimed returns that beat the oracle.
+- **Engine 8 (`capacity`)**: **Compounding Liquidity Capacity Wall** (`audit_capacity_wall`, `fillproof audit-capacity`) — detects the exact month where exponential compounding from starting capital collides with rolling dollar-volume participation limits.
+- **Engine 9 (`sanity`)**: **OHLCV Data Integrity & Corruption Guard** (`audit_ohlcv_sanity`, `fillproof audit-data`) — flags non-monotonic/duplicate timestamps, missing bar gaps, OHLC geometric violations, isolated flash-glitch ticks, and impossible `buy_volume > volume` archive corruption before backtesting starts.
+- **MCP Server v0.2.0**: Added `fillproof_audit_oracle` and `fillproof_audit_data_csv` read-only tools.
+- **Example 04**: Added `examples/04_oracle_bound_and_capacity_wall.py` demonstrating all 3 pre-research kill-switches.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

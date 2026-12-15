@@ -12,15 +12,18 @@
 
 ## Why FillProof?
 
-With LLM-assisted quant coding (Claude, GPT, Gemini, Cursor), anyone can generate a `Sharpe 4.0` Python backtest in 60 seconds. Almost all of them fail live trading for **5 concrete execution & leakage defects** that standard tearsheets and static regex linters miss:
+With LLM-assisted quant coding (Claude, GPT, Gemini, Cursor), anyone can generate a `Sharpe 4.0` Python backtest in 60 seconds. Almost all of them fail live trading for **8 concrete causality, execution, and feasibility defects** that standard tearsheets and static regex linters miss:
 
 | Forensic Engine | What Ordinary Tools Miss | How FillProof Catches It |
 |---|---|---|
-| **1. Black-Box Prefix-Mutation Oracle** | Static AST linters miss full-sample scaling inside helper functions, `.resample()` alignment bugs, ex-post sorting, or compiled logic. | Treats ANY `strategy_fn(df)` as a black box: runs **prefix truncation (`df[:t]`)** + **extreme future-shock mutation (`t+1..N`)**. Any change in `signal[:t+1]` is **zero-false-positive proof** of look-ahead leakage. |
-| **2. OHLC Same-Bar SL/TP Ambiguity** | Naive bar backtesters silently assume TP hits before SL inside wide candles. | Scans every trade against OHLC bars to detect dual-hit candles, quantifying exact **Optimistic vs Pessimistic PnL** and `% of profit dependent on unknowable intrabar order`. |
-| **3. Execution Physics Torture** | Zero-fee backtests & fake "0bp Maker" fills ignore unfilled opportunity cost, T+1 delay, and intrabar wicks. | Computes **exact Break-Even one-way cost (bps)**, **T0 / T+1 Open / T+2 delay cliffs**, **Perold Partial-Fill Implementation Shortfall** (filled slippage + unfilled opportunity cost), and **Crypto Perp Intrabar Wick Liquidations + Funding Drag**. |
-| **4. Survivorship & Delisting Phantoms** | Historical dumps omit bankrupt coins (`LUNA/FTT`) or emit trailing flat zero-volume candles after delisting. | Scans multi-symbol panels for 100%-alive survivorship bias and trailing flat zero-volume phantom bars. |
-| **5. Statistical Honesty & Sealed OOS** | Cherry-picking 1 of 50 LLM attempts or 3 lucky outlier trades. | Exact **Deflated Sharpe Ratio (DSR)**, **Lo (2002) autocorrelation adjustment**, **CSCV PBO**, **Top-K outlier collapse test**, and **SHA-256 Sealed OOS Manifest** (`fillproof seal` / `verify-seal`). |
+| **1. Black-Box Prefix-Mutation Oracle** | Static AST linters miss full-sample scaling inside helper functions, bidirectional filters (`iloc[::-1]`), `.resample()` bugs, or compiled logic. | Treats ANY `strategy_fn(df)` as a black box: runs **prefix truncation (`df[:t]`)** + **extreme future-shock mutation (`t+1..N`)**. Any change in `signal[:t+1]` is **zero-false-positive proof** of look-ahead leakage. |
+| **2. Omniscient DP Upper Bound (`v0.2`)** | Quants spend months tuning signals on markets/fee regimes where even knowing every future price cannot hit the target! | Exact `O(T·A·K)` dynamic programming solves the **maximum return of an omniscient clairvoyant** under your fees & segment budget, critical fee ceiling (bps), and flags impossible claimed returns that beat God. |
+| **3. Compounding Liquidity Wall (`v0.2`)** | Backtests extrapolate `$100 -> $10M` on thin altcoins without checking real dollar-volume limits. | Projects monthly compounding against rolling dollar-volume participation caps (e.g. `0.1%`), pinpointing the exact month capital hits liquidity saturation and hard profit walls. |
+| **4. OHLCV Data Sanity Guard (`v0.2`)** | Raw third-party archives silently contain `buy_volume > volume`, timestamp gaps, broken OHLC bounds, or isolated glitch ticks. | Pre-flight scanner checks 7 structural corruptions before line 1 of strategy code ever executes. |
+| **5. OHLC Same-Bar SL/TP Ambiguity** | Naive bar backtesters silently assume TP hits before SL inside wide candles. | Scans every trade against OHLC bars to detect dual-hit candles, quantifying **Optimistic vs Pessimistic PnL** and profit sign flips. |
+| **6. Execution Physics Torture** | Zero-fee backtests & fake "0bp Maker" fills ignore unfilled opportunity cost, T+1 delay, and intrabar wicks. | Computes **exact Break-Even one-way cost (bps)**, **T0 / T+1 Open / T+2 delay cliffs**, **Perold Partial-Fill Implementation Shortfall**, and **Crypto Perp Intrabar Wick Liquidations + Funding Drag**. |
+| **7. Survivorship & Delisting Phantoms** | Historical dumps omit bankrupt coins (`LUNA/FTT`) or emit trailing flat zero-volume candles after delisting. | Scans multi-symbol panels for 100%-alive survivorship bias and trailing flat zero-volume phantom bars. |
+| **8. Statistical Honesty & Sealed OOS** | Cherry-picking 1 of 50 LLM attempts or 3 lucky outlier trades. | Exact **Deflated Sharpe Ratio (DSR)**, **Lo (2002) autocorrelation adjustment**, **CSCV PBO**, **Top-K outlier collapse test**, and **SHA-256 Sealed OOS Manifest** (`fillproof seal` / `verify-seal`). |
 
 ---
 
@@ -66,6 +69,9 @@ python3 examples/02_intrabar_ohlc_sl_tp_illusion.py
 
 # 3. 5x Crypto Perp hiding intrabar wick liquidations, phantom delisting bars & N=40 DSR
 python3 examples/03_altcoin_survivorship_and_wick_liq.py
+
+# 4. Omniscient DP upper bound, compounding liquidity wall & corrupted buy_volume > volume data
+python3 examples/04_oracle_bound_and_capacity_wall.py
 ```
 
 ---
@@ -73,6 +79,11 @@ python3 examples/03_altcoin_survivorship_and_wick_liq.py
 ## Framework Adapters & CLI
 
 ```bash
+# Pre-flight: Omniscient DP upper bound, compounding liquidity wall & OHLCV data sanity
+fillproof audit-oracle --csv prices.csv --fee-bps 15 --target-pct 60 --claimed-pct 75
+fillproof audit-capacity --csv ohlcv.csv --start-capital 100 --target-monthly-pct 60 --participation 0.001
+fillproof audit-data --csv ohlcv.csv
+
 # TradingView Strategy Tester ("List of Trades" CSV export)
 fillproof audit-tv --csv tv_trades.csv --n-trials 20 --html tv_audit.html
 

@@ -28,6 +28,7 @@ def build_autopsy_report(
         (
             (c.get("check") in ("prefix_invariance_oracle", "perp_liquidation_and_funding") and c.get("status") == "FAIL")
             or (c.get("check") == "ohlc_same_bar_ambiguity" and bool(c.get("profit_sign_flips_under_worst_case")))
+            or (c.get("check") == "oracle_dp_upper_bound" and bool(c.get("claimed_exceeds_oracle")))
         )
         for c in checks
     )
@@ -58,7 +59,7 @@ def build_autopsy_report(
 
     return {
         "tool": "fillproof",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "strategy_name": strategy_name,
         "grade": grade,

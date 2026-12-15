@@ -19,6 +19,8 @@ from .lookahead import scan_ast_leak_hints
 from .ambiguity import audit_ohlc_ambiguity
 from .execution import audit_cost_ladder, audit_partial_fill_opportunity_cost
 from .statistics import compute_deflated_sharpe, audit_luck_concentration
+from .oracle import audit_oracle_upper_bound
+from .sanity import audit_ohlcv_sanity
 from .report import build_autopsy_report
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -89,6 +91,31 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["bars_csv", "trades_csv"],
         },
     },
+    {
+        "name": "fillproof_audit_oracle",
+        "description": "Compute exact Dynamic-Programming omniscient oracle upper bound for a price series under one-way fee bps, proving whether a target or claimed return is mathematically possible.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prices": {"type": "array", "items": {"type": "number"}, "description": "Chronological price sequence (or 2D matrix)."},
+                "one_way_bps": {"type": "number", "default": 15.0},
+                "target_return_pct": {"type": "number", "description": "Optional target return % (e.g. 60.0)."},
+                "claimed_return_pct": {"type": "number", "description": "Optional backtest claimed return % to sanity-check against oracle."},
+            },
+            "required": ["prices"],
+        },
+    },
+    {
+        "name": "fillproof_audit_data_csv",
+        "description": "Audit a local OHLCV CSV file for timestamp gaps, non-monotonic timestamps, OHLC geometry errors, glitch ticks, and corrupted buy_volume > volume columns.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "csv_path": {"type": "string"},
+            },
+            "required": ["csv_path"],
+        },
+    },
 ]
 
 
@@ -130,6 +157,20 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         chk = audit_ohlc_ambiguity(bars, trades, fee_bps_roundtrip=float(args.get("fee_bps_roundtrip", 10.0)))
         return build_autopsy_report(os.path.basename(args["trades_csv"]), [chk])
 
+    if name == "fillproof_audit_oracle":
+        chk = audit_oracle_upper_bound(
+            args["prices"],
+            one_way_bps=float(args.get("one_way_bps", 15.0)),
+            target_return_pct=args.get("target_return_pct"),
+            claimed_return_pct=args.get("claimed_return_pct"),
+        )
+        return build_autopsy_report("OracleUpperBound", [chk])
+
+    if name == "fillproof_audit_data_csv":
+        df = pd.read_csv(args["csv_path"])
+        chk = audit_ohlcv_sanity(df)
+        return build_autopsy_report(os.path.basename(args["csv_path"]), [chk])
+
     raise ValueError(f"Unknown tool: {name}")
 
 
@@ -147,7 +188,7 @@ def handle_jsonrpc_message(msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             result = {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "fillproof-mcp", "version": "0.1.0"},
+                "serverInfo": {"name": "fillproof-mcp", "version": "0.2.0"},
             }
         elif method == "ping":
             result = {}

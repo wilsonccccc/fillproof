@@ -22,8 +22,11 @@ from .adapters import (
     load_freqtrade_backtest_json,
     audit_vectorbt_signals,
 )
+from .oracle import audit_oracle_upper_bound
+from .capacity import audit_capacity_wall
+from .sanity import audit_ohlcv_sanity
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -45,4 +48,7 @@ __all__ = [
     "load_tradingview_trades_csv",
     "load_freqtrade_backtest_json",
     "audit_vectorbt_signals",
+    "audit_oracle_upper_bound",
+    "audit_capacity_wall",
+    "audit_ohlcv_sanity",
 ]

@@ -46,6 +46,9 @@ from .statistics import (
 )
 from .report import build_autopsy_report, format_terminal_report, render_html_report
 from .adapters import load_tradingview_trades_csv, load_freqtrade_backtest_json
+from .oracle import audit_oracle_upper_bound
+from .capacity import audit_capacity_wall
+from .sanity import audit_ohlcv_sanity
 from .mcp_server import serve_stdio
 
 
@@ -213,6 +216,50 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     return serve_stdio()
 
 
+def _cmd_audit_oracle(args: argparse.Namespace) -> int:
+    df = pd.read_csv(args.csv)
+    if args.price_col:
+        prices = df[[args.price_col]]
+    else:
+        num_df = df.select_dtypes(include=[np.number])
+        if "close" in [c.lower() for c in num_df.columns]:
+            c_col = [c for c in num_df.columns if c.lower() == "close"][0]
+            prices = num_df[[c_col]]
+        else:
+            prices = num_df
+    chk = audit_oracle_upper_bound(
+        prices,
+        one_way_bps=args.fee_bps,
+        target_return_pct=args.target_pct,
+        claimed_return_pct=args.claimed_pct,
+    )
+    report = build_autopsy_report(f"OracleBound:{os.path.basename(args.csv)}", [chk])
+    _write_outputs(report, args.json, args.html)
+    return 0 if chk["status"] != "FAIL" else 1
+
+
+def _cmd_audit_capacity(args: argparse.Namespace) -> int:
+    df = pd.read_csv(args.csv)
+    chk = audit_capacity_wall(
+        df,
+        start_capital=args.start_capital,
+        target_monthly_return_pct=args.target_monthly_pct,
+        max_participation_rate=args.participation,
+        max_concurrent_positions=args.slots,
+    )
+    report = build_autopsy_report(f"CapacityWall:{os.path.basename(args.csv)}", [chk])
+    _write_outputs(report, args.json, args.html)
+    return 0 if chk["status"] != "FAIL" else 1
+
+
+def _cmd_audit_data(args: argparse.Namespace) -> int:
+    df = pd.read_csv(args.csv)
+    chk = audit_ohlcv_sanity(df)
+    report = build_autopsy_report(f"DataSanity:{os.path.basename(args.csv)}", [chk])
+    _write_outputs(report, args.json, args.html)
+    return 0 if chk["status"] != "FAIL" else 1
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="fillproof", description="FillProof Forensic Backtest Auditor")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -278,6 +325,32 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_mcp = sub.add_parser("mcp", help="Run local read-only JSON-RPC 2.0 MCP server over stdio")
     p_mcp.set_defaults(func=_cmd_mcp)
+
+    p_or = sub.add_parser("audit-oracle", help="Compute omniscient DP upper bound on a price CSV")
+    p_or.add_argument("--csv", required=True, help="CSV with price column(s) or OHLCV close column")
+    p_or.add_argument("--price-col", default=None, help="Specific price column (defaults to close or all numeric cols)")
+    p_or.add_argument("--fee-bps", type=float, default=15.0)
+    p_or.add_argument("--target-pct", type=float, default=None, help="Optional target return % (e.g. 60)")
+    p_or.add_argument("--claimed-pct", type=float, default=None, help="Optional strategy claimed return % to sanity-check")
+    p_or.add_argument("--json", help="Optional output JSON report path")
+    p_or.add_argument("--html", help="Optional output HTML certificate path")
+    p_or.set_defaults(func=_cmd_audit_oracle)
+
+    p_cap = sub.add_parser("audit-capacity", help="Audit compounding liquidity capacity wall on OHLCV CSV")
+    p_cap.add_argument("--csv", required=True, help="OHLCV CSV with timestamp, close, volume")
+    p_cap.add_argument("--start-capital", type=float, default=100.0)
+    p_cap.add_argument("--target-monthly-pct", type=float, default=60.0)
+    p_cap.add_argument("--participation", type=float, default=0.001, help="Max fraction of rolling median dollar volume")
+    p_cap.add_argument("--slots", type=int, default=1, help="Max concurrent positions")
+    p_cap.add_argument("--json", help="Optional output JSON report path")
+    p_cap.add_argument("--html", help="Optional output HTML certificate path")
+    p_cap.set_defaults(func=_cmd_audit_capacity)
+
+    p_dat = sub.add_parser("audit-data", help="Audit OHLCV CSV for gaps, OHLC violations, glitch spikes, and buy_volume > volume")
+    p_dat.add_argument("--csv", required=True, help="OHLCV CSV path")
+    p_dat.add_argument("--json", help="Optional output JSON report path")
+    p_dat.add_argument("--html", help="Optional output HTML certificate path")
+    p_dat.set_defaults(func=_cmd_audit_data)
 
     args = p.parse_args(argv)
     return int(args.func(args))

@@ -34,6 +34,7 @@ jobs:
           python examples/01_ai_mean_reversion_lookahead.py
           python examples/02_intrabar_ohlc_sl_tp_illusion.py
           python examples/03_altcoin_survivorship_and_wick_liq.py
+          python examples/04_oracle_bound_and_capacity_wall.py
 
       - name: Verify sdist and wheel build cleanly
         run: python -m build
