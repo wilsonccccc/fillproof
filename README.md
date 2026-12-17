@@ -1,5 +1,7 @@
 # FillProof
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-withinwork-fillproof-cf52bc77/badge.svg)](https://www.tensorblock.co/mcp/servers/github-withinwork-fillproof-cf52bc77)
+
 **Black-box look-ahead oracle & execution-physics forensic auditor for quantitative backtests.**
 
 [![PyPI](https://img.shields.io/pypi/v/fillproof.svg?color=blue)](https://pypi.org/project/fillproof/)
